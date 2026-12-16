@@ -1089,6 +1089,10 @@ public class ReliableScreen extends Screen {
             String line1 = r.outputName + (r.output.getCount() > 1 ? " x" + r.output.getCount() : "");
             Ui.draw(g, Ui.clip(line1, textMaxW), cl + 22, ry + 2, Ui.WHITE);
             Ui.draw(g, Ui.clip(r.id + "  [" + r.type + "]", textMaxW), cl + 22, ry + 11, Ui.GREY);
+            if (in(mx, my, cl + 22, ry, Math.max(0, textMaxW), rh)) {
+                setTooltip(List.of(Ui.text(line1), Ui.text(r.id).withStyle(ChatFormatting.GRAY),
+                        Ui.text("Type: " + r.type).withStyle(ChatFormatting.DARK_GRAY)), mx, my);
+            }
 
             // ingredients
             for (int k = 0; k < ingredientSlots && k < r.ingredients().size(); k++) {
@@ -1748,7 +1752,30 @@ public class ReliableScreen extends Screen {
     }
 
     /** Renders a 16px item at (x, y) scaled by `scale`, so it fills exactly 16*scale pixels. */
-    private static void renderScaledItem(GuiGraphics g, ItemStack stack, int x, int y, float scale) {
+    /**
+     * Draws an item icon. In the in-world window at a Window Size other than 100%, the icon is snapped to
+     * whole screen pixels at an even pixel size: at in-between sizes, block icons can otherwise pick up a
+     * sliver of a neighbouring texture where two faces meet (a thin grey line down the middle).
+     */
+    private void renderScaledItem(GuiGraphics g, ItemStack stack, int x, int y, float scale) {
+        float s = classic ? uiScale() : 1f;
+        if (s != 1f) {
+            double gs = Minecraft.getInstance().getWindow().getGuiScale();
+            double k = s * gs; // screen pixels per layout pixel
+            // where the icon's corner lands on screen (the window is scaled around the screen centre)
+            long rx = Math.round(((x - width / 2.0) * s + width / 2.0) * gs);
+            long ry = Math.round(((y - height / 2.0) * s + height / 2.0) * gs);
+            long px = Math.max(2, Math.round(16 * scale * k / 2.0) * 2); // even icon size in screen pixels
+            float lx = (float) ((rx / gs - width / 2.0) / s + width / 2.0);
+            float ly = (float) ((ry / gs - height / 2.0) / s + height / 2.0);
+            float sc = (float) (px / (16.0 * k));
+            g.pose().pushPose();
+            g.pose().translate(lx, ly, 0f);
+            g.pose().scale(sc, sc, 1f);
+            g.renderFakeItem(stack, 0, 0);
+            g.pose().popPose();
+            return;
+        }
         if (scale == 1.0f) {
             g.renderFakeItem(stack, x, y);
             return;
@@ -1893,7 +1920,7 @@ public class ReliableScreen extends Screen {
 
         int btnW = 52;
         int ingredientSlots = Math.max(0, Math.min(9, (lx1 - lx0 - btnW - 200) / 18));
-        int ingX0 = lx1 - btnW - 8 - ingredientSlots * 18 + 1;
+        int ingX0 = lx1 - btnW - 10 - ingredientSlots * 18 + 1;
         int textX = lx0 + 24;
         int textMaxW = (ingredientSlots > 0 ? ingX0 - 10 : lx1 - btnW - 8) - textX;
         long now = System.currentTimeMillis();
@@ -1915,8 +1942,7 @@ public class ReliableScreen extends Screen {
             String line2 = r.id + "  [" + r.type + "]";
             cText(g, Ui.clip(line1, textMaxW), textX, ry + 2, TEXT_DARK);
             cText(g, Ui.clip(line2, textMaxW), textX, ry + 11, TEXT_MID);
-            if (in(mx, my, textX, ry, textMaxW, ROW_H - 2)
-                    && (Ui.width(line1) > textMaxW || Ui.width(line2) > textMaxW)) {
+            if (in(mx, my, textX, ry, Math.max(0, textMaxW), ROW_H - 2)) {
                 setTooltip(List.of(Ui.text(line1), Ui.text(r.id).withStyle(ChatFormatting.GRAY),
                         Ui.text("Type: " + r.type).withStyle(ChatFormatting.DARK_GRAY)), mx, my);
             }
@@ -1938,7 +1964,7 @@ public class ReliableScreen extends Screen {
                 }
             }
 
-            int bx = lx1 - btnW - 2;
+            int bx = lx1 - btnW - 4; // 4px gap to the row's right edge
             int by = ry + 3;
             boolean bHover = in(mx, my, bx, by, btnW, 15);
             if (showDeletedRecipes) {
@@ -1983,7 +2009,7 @@ public class ReliableScreen extends Screen {
             boolean rowHover = in(mx, my, lx0, ry, lx1 - lx0, rh);
             sunken(g, lx0, ry, lx1 - lx0, rh, rowHover ? ROW_FILL_HOVER : ROW_FILL);
 
-            int bx = lx1 - btnW - 2;
+            int bx = lx1 - btnW - 8; // 8px gap to the row's right edge
             int by = ry + (rh - 15) / 2;
             int outX = bx - 12 - 26;
             int outY = ry + (rh - 26) / 2;
@@ -1998,8 +2024,7 @@ public class ReliableScreen extends Screen {
             cText(g, Ui.clip(line1, textMaxW), textX, ry + 6, TEXT_DARK);
             cText(g, Ui.clip(r.id, textMaxW), textX, ry + 18, TEXT_MID);
             cText(g, Ui.clip("[" + r.type + "]", textMaxW), textX, ry + 30, TEXT_MID);
-            if (in(mx, my, textX, ry, Math.max(0, textMaxW), rh)
-                    && (Ui.width(line1) > textMaxW || Ui.width(r.id) > textMaxW)) {
+            if (in(mx, my, textX, ry, Math.max(0, textMaxW), rh)) {
                 setTooltip(List.of(Ui.text(line1), Ui.text(r.id).withStyle(ChatFormatting.GRAY),
                         Ui.text("Type: " + r.type).withStyle(ChatFormatting.DARK_GRAY)), mx, my);
             }
@@ -2012,7 +2037,7 @@ public class ReliableScreen extends Screen {
                 ItemStack[] options = r.grid()[c];
                 if (options == null) continue;
                 ItemStack shown = options[(int) ((now / 1000) % options.length)];
-                g.renderFakeItem(shown, sx + 1, sy + 1);
+                renderScaledItem(g, shown, sx + 1, sy + 1, 1.0f);
                 if (in(mx, my, sx, sy, 18, 18)) {
                     List<Component> lines = new ArrayList<>();
                     lines.add(Ui.text(safeName(shown, "?")));
@@ -2031,12 +2056,14 @@ public class ReliableScreen extends Screen {
             sunken(g, outX, outY, 26, 26, SLOT_FILL);
             if (CFG_STYLE && GuiPrefs.gridLines()) hairlineBox(g, outX, outY, 26, 26, GRID_LINE);
             if (!r.output.isEmpty()) {
-                g.renderFakeItem(r.output, outX + 5, outY + 5);
+                renderScaledItem(g, r.output, outX + 5, outY + 5, 1.0f);
                 if (r.output.getCount() > 1) {
                     String count = String.valueOf(r.output.getCount());
+                    // in the slot's bottom-right corner, inside the border (text + shadow end 1px short of it),
+                    // drawn well above the item model so no part of the block can cover it
                     g.pose().pushPose();
-                    g.pose().translate(0f, 0f, 200f);
-                    Ui.draw(g, count, outX + 22 - Ui.width(count), outY + 14, 0xFFFFFFFF);
+                    g.pose().translate(0f, 0f, 300f);
+                    Ui.draw(g, count, outX + 23 - Ui.width(count), outY + 15, 0xFFFFFFFF);
                     g.pose().popPose();
                 }
                 if (in(mx, my, outX, outY, 26, 26)) {
