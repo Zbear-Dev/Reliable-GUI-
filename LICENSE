@@ -1,6 +1,6 @@
 MIT License
 
-Copyright (c) 2026 Tired_Scholar
+Copyright (c) 2026 Zbear
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal
@@ -19,3 +19,17 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+
+-------------------------------------------------------------------------------
+Exclusions
+
+The MIT License above covers the source code of Reliable GUI only.
+
+reliable_gui.png (the mod logo) contains Minecraft textures, which are
+copyright Mojang AB. It is NOT covered by the MIT License above. Minecraft is a
+trademark of Mojang AB / Microsoft. Reliable GUI is not an official Minecraft
+product and is not approved by or associated with Mojang or Microsoft.
+
+Reliable GUI is an unofficial add-on. Reliable Remover and Reliable Recipes are
+separate projects by their own author, licensed under their own terms; no code
+from them is included in this mod.
