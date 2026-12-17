@@ -3,7 +3,7 @@ package com.zbear.reliable_gui.screen;
 import net.minecraft.ChatFormatting;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
-import net.minecraft.client.gui.GuiGraphics;
+import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.MutableComponent;
 
@@ -93,32 +93,32 @@ final class Ui {
         return out;
     }
 
-    static void draw(GuiGraphics g, Component c, int x, int y, int color) {
-        g.drawString(font(), c, x, y, color, true);
+    static void draw(GuiGraphicsExtractor g, Component c, int x, int y, int color) {
+        g.text(font(), c, x, y, color, true);
     }
 
-    static void draw(GuiGraphics g, String s, int x, int y, int color) {
+    static void draw(GuiGraphicsExtractor g, String s, int x, int y, int color) {
         draw(g, text(s), x, y, color);
     }
 
     /** No drop shadow (used by the classic in-world look). */
-    static void drawFlat(GuiGraphics g, Component c, int x, int y, int color) {
-        g.drawString(font(), c, x, y, color, false);
+    static void drawFlat(GuiGraphicsExtractor g, Component c, int x, int y, int color) {
+        g.text(font(), c, x, y, color, false);
     }
 
-    static void drawFlat(GuiGraphics g, String s, int x, int y, int color) {
-        g.drawString(font(), text(s), x, y, color, false);
+    static void drawFlat(GuiGraphicsExtractor g, String s, int x, int y, int color) {
+        g.text(font(), text(s), x, y, color, false);
     }
 
-    static void drawCentered(GuiGraphics g, Component c, int cx, int y, int color) {
+    static void drawCentered(GuiGraphicsExtractor g, Component c, int cx, int y, int color) {
         draw(g, c, cx - width(c) / 2, y, color);
     }
 
-    static void drawCentered(GuiGraphics g, String s, int cx, int y, int color) {
+    static void drawCentered(GuiGraphicsExtractor g, String s, int cx, int y, int color) {
         drawCentered(g, text(s), cx, y, color);
     }
 
-    static void outline(GuiGraphics g, int x, int y, int w, int h, int c) {
+    static void outline(GuiGraphicsExtractor g, int x, int y, int w, int h, int c) {
         g.fill(x, y, x + w, y + 1, c);
         g.fill(x, y + h - 1, x + w, y + h, c);
         g.fill(x, y + 1, x + 1, y + h - 1, c);
@@ -126,18 +126,18 @@ final class Ui {
     }
 
     /** Vanilla-style separator: a light line with a dark line under it, full screen width. */
-    static void headerSeparator(GuiGraphics g, int width, int y) {
+    static void headerSeparator(GuiGraphicsExtractor g, int width, int y) {
         g.fill(0, y, width, y + 1, 0x99FFFFFF);
         g.fill(0, y + 1, width, y + 2, 0xBF000000);
     }
 
-    static void footerSeparator(GuiGraphics g, int width, int y) {
+    static void footerSeparator(GuiGraphicsExtractor g, int width, int y) {
         g.fill(0, y, width, y + 1, 0xBF000000);
         g.fill(0, y + 1, width, y + 2, 0x99FFFFFF);
     }
 
     /** Draws a button and returns whether the mouse is over it. */
-    static boolean button(GuiGraphics g, int x, int y, int w, int h, String label, int mx, int my,
+    static boolean button(GuiGraphicsExtractor g, int x, int y, int w, int h, String label, int mx, int my,
                           boolean enabled, boolean selected, int textColor) {
         boolean hover = enabled && in(mx, my, x, y, w, h);
         int fill = selected ? BTN_FILL_ACTIVE : (hover ? BTN_FILL_HOVER : BTN_FILL);

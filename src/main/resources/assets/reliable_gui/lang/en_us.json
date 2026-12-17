@@ -1,5 +1,5 @@
 {
-  "key.categories.reliable_gui": "Reliable GUI",
+  "key.category.reliable_gui.main": "Reliable GUI",
   "key.reliable_gui.open": "Open Reliable GUI",
   "reliable_gui.option.gui_style": "GUI Style",
   "reliable_gui.option.gui_style.tooltip": "Creative: light grey, like the creative inventory. Config: dark and see-through, like the Config button's screen. The layout stays the same.",

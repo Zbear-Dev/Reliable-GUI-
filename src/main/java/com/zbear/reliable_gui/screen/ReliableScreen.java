@@ -6,19 +6,34 @@ import com.evandev.reliable_remover.client.ServerCommands;
 import com.evandev.reliable_remover.config.RuleManager;
 import net.minecraft.ChatFormatting;
 import net.minecraft.client.Minecraft;
-import net.minecraft.client.gui.GuiGraphics;
+import net.minecraft.client.gui.GuiGraphicsExtractor;
+import net.minecraft.client.input.CharacterEvent;
+import net.minecraft.client.input.KeyEvent;
+import net.minecraft.client.input.MouseButtonEvent;
+import net.minecraft.client.renderer.RenderPipelines;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.multiplayer.ClientPacketListener;
 import net.minecraft.core.RegistryAccess;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.network.chat.Component;
-import net.minecraft.resources.ResourceLocation;
+import net.minecraft.resources.Identifier;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.item.crafting.Ingredient;
 import net.minecraft.world.item.crafting.Recipe;
 import net.minecraft.world.item.crafting.RecipeHolder;
+import net.minecraft.world.item.crafting.display.FurnaceRecipeDisplay;
+import net.minecraft.world.item.crafting.display.RecipeDisplay;
+import net.minecraft.world.item.crafting.display.ShapedCraftingRecipeDisplay;
+import net.minecraft.world.item.crafting.display.ShapelessCraftingRecipeDisplay;
+import net.minecraft.world.item.crafting.display.SlotDisplay;
+import net.minecraft.world.item.crafting.display.SlotDisplayContext;
+import net.minecraft.world.item.crafting.display.SmithingRecipeDisplay;
+import net.minecraft.world.item.crafting.display.StonecutterRecipeDisplay;
+import net.minecraft.util.context.ContextMap;
+import net.minecraft.server.permissions.Permissions;
+import com.zbear.reliable_gui.ClientRecipes;
 import net.minecraft.world.item.crafting.RecipeManager;
 import net.minecraft.world.item.crafting.ShapedRecipe;
 
@@ -155,10 +170,9 @@ public class ReliableScreen extends Screen {
     // ---------------------------------------------------------------- hooks for /reliablegui commands
 
     /** Records a recipe deleted by command so it shows under "Deleted this session" with a Restore button. */
-    public static void noteRecipeDeleted(RecipeHolder<?> holder) {
+    public static void noteRecipeDeleted(Identifier id, RecipeHolder<?> holder) {
         try {
-            Minecraft mc = Minecraft.getInstance();
-            RecipeEntry entry = RecipeEntry.of(holder, mc.level == null ? null : mc.level.registryAccess());
+            RecipeEntry entry = holder != null ? RecipeEntry.of(holder, displayContext()) : RecipeEntry.unknown(id.toString());
             DELETED_RECIPES.removeIf(d -> d.id.equals(entry.id));
             DELETED_RECIPES.add(0, new DeletedRecipe(entry));
         } catch (Throwable ignored) {}
@@ -228,7 +242,7 @@ public class ReliableScreen extends Screen {
     public void onClose() {
         lastTab = tab;
         lastItemFilter = itemFilter;
-        Minecraft.getInstance().setScreen(parent);
+        com.zbear.reliable_gui.Compat.setScreen(parent);
     }
 
     /** Called every client tick while this screen is open. Work is only done for the tab on screen. */
@@ -249,7 +263,7 @@ public class ReliableScreen extends Screen {
     private void buildItems() {
         allItems = new ArrayList<>();
         for (Item item : BuiltInRegistries.ITEM) {
-            ResourceLocation key = BuiltInRegistries.ITEM.getKey(item);
+            Identifier key = BuiltInRegistries.ITEM.getKey(item);
             if (key == null) continue;
             String id = key.toString();
             if (id.equals("minecraft:air")) continue;
@@ -419,9 +433,10 @@ public class ReliableScreen extends Screen {
 
     // ================================================================ data: recipes
 
-    private static RecipeManager recipeManager() {
-        ClientPacketListener conn = Minecraft.getInstance().getConnection();
-        return conn == null ? null : conn.getRecipeManager();
+    /** Resolves recipe slots (including item tags) against the current world's registries. */
+    private static ContextMap displayContext() {
+        Minecraft mc = Minecraft.getInstance();
+        return mc.level == null ? null : SlotDisplayContext.fromLevel(mc.level);
     }
 
     private static int safeSize(Collection<?> c) {
@@ -434,8 +449,7 @@ public class ReliableScreen extends Screen {
      * enough to tell; nothing is rebuilt while the recipes stay the same.
      */
     private void ensureRecipes() {
-        RecipeManager rm = recipeManager();
-        Collection<RecipeHolder<?>> recipes = rm == null ? null : rm.getRecipes();
+        Collection<RecipeHolder<?>> recipes = Minecraft.getInstance().level == null ? null : ClientRecipes.all();
         int count = safeSize(recipes);
         if (recipes == CACHED_RECIPE_SOURCE && count == CACHED_RECIPE_COUNT) {
             if (allRecipes != CACHED_RECIPES || !recipesFiltered) {
@@ -446,12 +460,11 @@ public class ReliableScreen extends Screen {
         }
         List<RecipeEntry> built = new ArrayList<>();
         Set<String> ids = new HashSet<>();
-        Minecraft mc = Minecraft.getInstance();
-        RegistryAccess access = mc.level == null ? null : mc.level.registryAccess();
+        ContextMap ctx = displayContext();
         if (recipes != null) {
             for (RecipeHolder<?> holder : recipes) {
                 try {
-                    RecipeEntry e = RecipeEntry.of(holder, access);
+                    RecipeEntry e = RecipeEntry.of(holder, ctx);
                     built.add(e);
                     ids.add(e.id);
                 } catch (Throwable ignored) {}
@@ -463,14 +476,22 @@ public class ReliableScreen extends Screen {
         CACHED_RECIPE_SOURCE = recipes;
         CACHED_RECIPE_COUNT = count;
         allRecipes = built;
-        if (rm != null) reconcileDeleted(ids);
+        if (recipes != null) reconcileDeleted(ids);
         refilterRecipes();
     }
 
     /** Drops "deleted" entries that are back (restored) or never went away (server refused). */
     private void reconcileDeleted(Set<String> present) {
         long now = System.currentTimeMillis();
-        boolean changed = DELETED_RECIPES.removeIf(d -> present.contains(d.id) && (d.restoring || now - d.at > 6000));
+        boolean changed;
+        if (ClientRecipes.fromLocalServer()) {
+            // single-player: the list is live, so a recipe that's still there was restored (or never deleted)
+            changed = DELETED_RECIPES.removeIf(d -> present.contains(d.id) && (d.restoring || now - d.at > 6000));
+        } else {
+            // on a server the recipe list sent at join doesn't change when recipes are deleted or restored,
+            // so it can't confirm either; restored entries are simply dropped after a moment
+            changed = DELETED_RECIPES.removeIf(d -> d.restoring && now - d.at > 2000);
+        }
         if (changed && showDeletedRecipes) refilterRecipes();
     }
 
@@ -483,10 +504,20 @@ public class ReliableScreen extends Screen {
                 if (q.matches(d.entry.ns, d.entry.searchText)) visibleRecipes.add(d.entry);
             }
         } else {
+            Set<String> hidden = new HashSet<>();
+            if (!ClientRecipes.fromLocalServer()) for (DeletedRecipe d : DELETED_RECIPES) if (!d.restoring) hidden.add(d.id);
             for (RecipeEntry r : allRecipes) {
+                if (hidden.contains(r.id)) continue;
                 if (q.matches(r.ns, r.searchText)) visibleRecipes.add(r);
             }
         }
+    }
+
+    /** What an empty recipe list means: nothing deleted, no search match, or the server sent no recipes. */
+    private String emptyRecipesText() {
+        if (showDeletedRecipes) return "Nothing deleted this session.";
+        if (!ClientRecipes.available()) return "This server sends no recipe list. Install Reliable GUI on the server too.";
+        return "No recipes match.";
     }
 
     private DeletedRecipe findDeleted(String id) {
@@ -496,7 +527,7 @@ public class ReliableScreen extends Screen {
 
     private void deleteRecipe(RecipeEntry r) {
         long now = System.currentTimeMillis();
-        boolean confirmed = hasShiftDown() || !GuiPrefs.confirmDelete()
+        boolean confirmed = Minecraft.getInstance().hasShiftDown() || !GuiPrefs.confirmDelete()
                 || (r.id.equals(armedRecipe) && now - armedAt < 3000);
         if (!confirmed) {
             armedRecipe = r.id;
@@ -509,7 +540,7 @@ public class ReliableScreen extends Screen {
             setStatus("Turn on Dev Mode (below) to delete recipes.", Ui.GOLD);
             return;
         }
-        ResourceLocation id = ResourceLocation.tryParse(r.id);
+        Identifier id = Identifier.tryParse(r.id);
         if (id == null) return;
         // With chat messages off, explain the permission problem here instead of letting Reliable Recipes say it in chat.
         if (!GuiPrefs.chatMessages() && !hasOperatorPermission()) {
@@ -545,7 +576,7 @@ public class ReliableScreen extends Screen {
 
     private static boolean hasOperatorPermission() {
         Minecraft mc = Minecraft.getInstance();
-        return mc.player != null && mc.player.hasPermissions(2);
+        return mc.player != null && mc.player.permissions().hasPermission(Permissions.COMMANDS_GAMEMASTER);
     }
 
     private static boolean recipeDevMode() {
@@ -635,11 +666,11 @@ public class ReliableScreen extends Screen {
     private static final int BR_KNOB_HOVER = 0xFFE2E3E6;
     private static final int BR_KNOB_EDGE = 0xFFF2F2F3;
     private static final int BR_KNOB_LIP = 0xFF58585A;
-    private static final ResourceLocation BUTTON_SPRITE = ResourceLocation.fromNamespaceAndPath("minecraft", "widget/button");
-    private static final ResourceLocation BUTTON_SPRITE_HOVER = ResourceLocation.fromNamespaceAndPath("minecraft", "widget/button_highlighted");
+    private static final Identifier BUTTON_SPRITE = Identifier.fromNamespaceAndPath("minecraft", "widget/button");
+    private static final Identifier BUTTON_SPRITE_HOVER = Identifier.fromNamespaceAndPath("minecraft", "widget/button_highlighted");
 
     /** Raised square knob: dark border, light face with a bright top/left edge and a dark lip along the bottom. */
-    private static void bedrockKnob(GuiGraphics g, int x, int y, int w, int h, boolean hover) {
+    private static void bedrockKnob(GuiGraphicsExtractor g, int x, int y, int w, int h, boolean hover) {
         g.fill(x, y, x + w, y + h, BR_DARK);
         g.fill(x + 1, y + 1, x + w - 1, y + h - 1, BR_KNOB_LIP);
         g.fill(x + 1, y + 1, x + w - 1, y + h - 3, hover ? BR_KNOB_HOVER : BR_KNOB);
@@ -651,7 +682,7 @@ public class ReliableScreen extends Screen {
      * On/off switch: grey track with an "O" and the knob on the left when off; green track with an "I" and the
      * knob on the right when on. Drawn in the 14px settings row starting at (x, y).
      */
-    private static void bedrockToggle(GuiGraphics g, int x, int y, boolean on, boolean hover) {
+    private static void bedrockToggle(GuiGraphicsExtractor g, int x, int y, boolean on, boolean hover) {
         int tw = 24, ty = y + 2, th = 10;
         g.fill(x, ty, x + tw, ty + th, BR_DARK);
         g.fill(x + 1, ty + 1, x + tw - 1, ty + th - 1, on ? BR_GREEN : BR_TRACK);
@@ -672,7 +703,7 @@ public class ReliableScreen extends Screen {
     }
 
     /** Slider track (green before the knob, grey after) with a raised knob at kx. */
-    private static void bedrockSlider(GuiGraphics g, int x, int y, int w, int kx, int knobW, boolean hover) {
+    private static void bedrockSlider(GuiGraphicsExtractor g, int x, int y, int w, int kx, int knobW, boolean hover) {
         int ty = y + 4, th = 6;
         int split = kx + knobW / 2;
         g.fill(x, ty, x + w, ty + th, BR_DARK);
@@ -687,11 +718,11 @@ public class ReliableScreen extends Screen {
         bedrockKnob(g, kx, y + 1, knobW, 12, hover);
     }
 
-    private static final ResourceLocation BUTTON_SPRITE_DISABLED = ResourceLocation.fromNamespaceAndPath("minecraft", "widget/button_disabled");
+    private static final Identifier BUTTON_SPRITE_DISABLED = Identifier.fromNamespaceAndPath("minecraft", "widget/button_disabled");
 
     /** Stone button with disabled state (Creative style). */
-    private static void stoneButton(GuiGraphics g, int x, int y, int w, int h, boolean hover, boolean enabled) {
-        if (!enabled) g.blitSprite(BUTTON_SPRITE_DISABLED, x, y, w, h);
+    private static void stoneButton(GuiGraphicsExtractor g, int x, int y, int w, int h, boolean hover, boolean enabled) {
+        if (!enabled) g.blitSprite(RenderPipelines.GUI_TEXTURED, BUTTON_SPRITE_DISABLED, x, y, w, h);
         else vanillaButton(g, x, y, w, h, hover);
     }
 
@@ -704,7 +735,7 @@ public class ReliableScreen extends Screen {
     }
 
     /** Delete / Confirm / Restore buttons in the recipe rows. */
-    private void rowButton(GuiGraphics g, int bx, int by, int bw, int bh, String label, boolean hover, boolean enabled,
+    private void rowButton(GuiGraphicsExtractor g, int bx, int by, int bw, int bh, String label, boolean hover, boolean enabled,
                            boolean armed, int creativeTextColor) {
         if (CFG_STYLE) {
             raised(g, bx, by, bw, bh, armed ? 0xFFC03030 : (hover ? BTN_FILL_HOVER : BTN_FILL));
@@ -717,8 +748,8 @@ public class ReliableScreen extends Screen {
     }
 
     /** The standard Minecraft button, drawn with the game's own button texture. */
-    private static void vanillaButton(GuiGraphics g, int x, int y, int w, int h, boolean hover) {
-        g.blitSprite(hover ? BUTTON_SPRITE_HOVER : BUTTON_SPRITE, x, y, w, h);
+    private static void vanillaButton(GuiGraphicsExtractor g, int x, int y, int w, int h, boolean hover) {
+        g.blitSprite(RenderPipelines.GUI_TEXTURED, hover ? BUTTON_SPRITE_HOVER : BUTTON_SPRITE, x, y, w, h);
     }
 
     /** Width of the slider / button column on the Reliable GUI settings rows. */
@@ -728,7 +759,7 @@ public class ReliableScreen extends Screen {
      * Settings with several values are sliders (drag the knob, or click anywhere on the track); settings with
      * two values are a single button that flips between them.
      */
-    private void drawChoiceRow(GuiGraphics g, Choice c, int x, int y, int w, int mx, int my) {
+    private void drawChoiceRow(GuiGraphicsExtractor g, Choice c, int x, int y, int w, int mx, int my) {
         boolean hover = in(mx, my, x - 2, y, w + 2, CLASSIC_ROW_H - 1);
         if (hover) g.fill(x - 2, y, x + w, y + CLASSIC_ROW_H - 1, styleColor(0xFFD8D8D8));
 
@@ -824,10 +855,14 @@ public class ReliableScreen extends Screen {
 
     // ================================================================ rendering
 
+    /** Blurred, darkened background; the in-world look can turn it off in its Settings tab. */
     @Override
-    public void render(GuiGraphics g, int mouseX, int mouseY, float partialTick) {
-        // blurred, darkened background (the in-world look can turn this off in its Settings tab)
-        if (!classic || GuiPrefs.blurBackground()) super.render(g, mouseX, mouseY, partialTick);
+    public void extractBackground(GuiGraphicsExtractor g, int mouseX, int mouseY, float partialTick) {
+        if (!classic || GuiPrefs.blurBackground()) super.extractBackground(g, mouseX, mouseY, partialTick);
+    }
+
+    @Override
+    public void extractRenderState(GuiGraphicsExtractor g, int mouseX, int mouseY, float partialTick) {
         hits.clear();
         scrollBars.clear();
         sliders.clear();
@@ -836,14 +871,14 @@ public class ReliableScreen extends Screen {
             // Window Size: lay the window out at full size, then scale everything (text, buttons, icons,
             // spacing) around the centre of the screen. Mouse positions are converted to match.
             float scale = uiScale();
-            g.pose().pushPose();
-            g.pose().translate(width / 2f, height / 2f, 0f);
-            g.pose().scale(scale, scale, 1f);
-            g.pose().translate(-width / 2f, -height / 2f, 0f);
+            g.pose().pushMatrix();
+            g.pose().translate(width / 2f, height / 2f);
+            g.pose().scale(scale, scale);
+            g.pose().translate(-width / 2f, -height / 2f);
             renderClassic(g, (int) Math.floor(toLayoutX(mouseX)), (int) Math.floor(toLayoutY(mouseY)));
-            g.pose().popPose();
+            g.pose().popMatrix();
             // tooltips stay full size, at the real mouse position, so they remain readable
-            if (tooltip != null && tooltipAllowed()) g.renderComponentTooltip(Ui.font(), tooltip, mouseX, mouseY);
+            if (tooltip != null && tooltipAllowed()) g.setComponentTooltipForNextFrame(Ui.font(), tooltip, mouseX, mouseY);
             return;
         }
 
@@ -886,7 +921,7 @@ public class ReliableScreen extends Screen {
         renderFooter(g, mouseX, mouseY);
 
         if (tooltip != null && tooltipAllowed()) {
-            g.renderComponentTooltip(Ui.font(), tooltip, tooltipX, tooltipY);
+            g.setComponentTooltipForNextFrame(Ui.font(), tooltip, tooltipX, tooltipY);
         }
     }
 
@@ -899,12 +934,12 @@ public class ReliableScreen extends Screen {
         recipeSearch.focused = false;
     }
 
-    private void footerButton(GuiGraphics g, int x, int y, int w, String label, int color, int mx, int my, boolean enabled, Runnable action) {
+    private void footerButton(GuiGraphicsExtractor g, int x, int y, int w, String label, int color, int mx, int my, boolean enabled, Runnable action) {
         Ui.button(g, x, y, w, BTN_H, label, mx, my, enabled, false, color);
         if (enabled) hits.add(new Hit(x, y, w, BTN_H, action));
     }
 
-    private void renderFooter(GuiGraphics g, int mx, int my) {
+    private void renderFooter(GuiGraphicsExtractor g, int mx, int my) {
         int total = Math.min(308, width - 20);
         int x0 = width / 2 - total / 2;
         int half = (total - 4) / 2;
@@ -956,7 +991,7 @@ public class ReliableScreen extends Screen {
 
     // ---------------------------------------------------------------- items tab
 
-    private void renderItems(GuiGraphics g, int mx, int my, int top) {
+    private void renderItems(GuiGraphicsExtractor g, int mx, int my, int top) {
         int cw = contentWidth();
         int cl = contentLeft();
         itemSearch.render(g, cl, top, cw, BTN_H, hits);
@@ -987,14 +1022,13 @@ public class ReliableScreen extends Screen {
             boolean hover = in(mx, my, sx, sy, SLOT, SLOT);
             g.fill(sx, sy, sx + SLOT, sy + SLOT, 0x70000000);
             if (hover) Ui.outline(g, sx, sy, SLOT, SLOT, Ui.BTN_BORDER_HOVER);
-            g.renderFakeItem(e.stack, sx + 1, sy + 1);
+            g.fakeItem(e.stack, sx + 1, sy + 1);
             if (hover) hovered = e;
         }
         addGridHit(gx0, gy0, cols, rows, SLOT, start, end);
 
         // overlays above the item models
-        g.pose().pushPose();
-        g.pose().translate(0f, 0f, 250f);
+        g.pose().pushMatrix();
         boolean badgeMark = GuiPrefs.removedMarkIndex() == 1;
         for (int i = start; i < end; i++) {
             int idx = i - start;
@@ -1008,7 +1042,7 @@ public class ReliableScreen extends Screen {
                 g.fill(sx + 1, sy + 1, sx + SLOT - 1, sy + SLOT - 1, 0x88C06A10);
             }
         }
-        g.pose().popPose();
+        g.pose().popMatrix();
 
         drawScrollbar(g, gx0 + gridW + 3, gy0, gy0 + rows * SLOT, itemScroll, maxScroll, rows, totalRows, v -> itemScroll = v);
 
@@ -1044,14 +1078,14 @@ public class ReliableScreen extends Screen {
 
     // ---------------------------------------------------------------- recipes tab
 
-    private void renderRecipes(GuiGraphics g, int mx, int my, int top) {
+    private void renderRecipes(GuiGraphicsExtractor g, int mx, int my, int top) {
         int cw = contentWidth();
         int cl = contentLeft();
         int cr = cl + cw;
         recipeSearch.render(g, cl, top, cw, BTN_H, hits);
 
         int ly0 = top + 38;
-        if (!online() || recipeManager() == null) {
+        if (!online()) {
             Ui.drawCentered(g, Ui.italic("Join a world to browse and delete recipes."), width / 2, top + 25, Ui.GREY);
             return;
         }
@@ -1081,7 +1115,7 @@ public class ReliableScreen extends Screen {
             if (rowHover) Ui.outline(g, cl, ry, cw, rh, 0x60FFFFFF);
 
             // output
-            if (!r.output.isEmpty()) g.renderFakeItem(r.output, cl + 2, ry + 2);
+            if (!r.output.isEmpty()) g.fakeItem(r.output, cl + 2, ry + 2);
             if (in(mx, my, cl + 1, ry + 1, 18, 18) && !r.output.isEmpty()) {
                 setTooltip(List.of(Ui.text(r.outputName), Ui.text(r.outputId).withStyle(ChatFormatting.DARK_GRAY)), mx, my);
             }
@@ -1100,7 +1134,7 @@ public class ReliableScreen extends Screen {
                 int ix = ingX0 + k * 17;
                 g.fill(ix, ry + 2, ix + 16, ry + 18, 0x50000000);
                 ItemStack shown = options[(int) ((now / 1000) % options.length)];
-                g.renderFakeItem(shown, ix, ry + 2);
+                g.fakeItem(shown, ix, ry + 2);
                 if (in(mx, my, ix, ry + 2, 16, 16)) {
                     List<Component> lines = new ArrayList<>();
                     lines.add(Ui.text(safeName(shown, "?")));
@@ -1136,7 +1170,7 @@ public class ReliableScreen extends Screen {
         drawScrollbar(g, cr + 3, ly0, ly0 + rows * ROW_H, recipeScroll, maxScroll, rows, visibleRecipes.size(), v -> recipeScroll = v);
 
         if (visibleRecipes.isEmpty()) {
-            String msg = showDeletedRecipes ? "Nothing deleted this session." : "No recipes match.";
+            String msg = emptyRecipesText();
             Ui.drawCentered(g, Ui.italic(msg), width / 2, ly0 + 6, Ui.GREY);
         }
     }
@@ -1151,7 +1185,7 @@ public class ReliableScreen extends Screen {
 
     // ---------------------------------------------------------------- settings tab
 
-    private void renderSettings(GuiGraphics g, int mx, int my, int top0) {
+    private void renderSettings(GuiGraphicsExtractor g, int mx, int my, int top0) {
         int top = top0 - 4;
         int bottom = footerTop() - 16;
         int colGap = 8;
@@ -1185,7 +1219,7 @@ public class ReliableScreen extends Screen {
                 width / 2, footerTop() + 12, Ui.GREY);
     }
 
-    private int toggleGrid(GuiGraphics g, List<Toggle> toggles, int x0, int y, int colW, int colGap, int step,
+    private int toggleGrid(GuiGraphicsExtractor g, List<Toggle> toggles, int x0, int y, int colW, int colGap, int step,
                            int mx, int my, int top, int bottom) {
         for (int i = 0; i < toggles.size(); i++) {
             Toggle t = toggles.get(i);
@@ -1304,13 +1338,13 @@ public class ReliableScreen extends Screen {
     }
 
     /** Text in the in-world window: flat dark text in the creative look, white shadowed text in the Config look. */
-    private static void cText(GuiGraphics g, String s, int x, int y, int color) {
+    private static void cText(GuiGraphicsExtractor g, String s, int x, int y, int color) {
         if (CFG_STYLE) Ui.draw(g, s, x, y, styleColor(color));
         else Ui.drawFlat(g, s, x, y, color);
     }
 
     /** Raised box: highlight on top/left, shadow on bottom/right. */
-    private static void raised(GuiGraphics g, int x, int y, int w, int h, int fill) {
+    private static void raised(GuiGraphicsExtractor g, int x, int y, int w, int h, int fill) {
         if (CFG_STYLE) {
             // Config look: dark see-through box with a 1px outline (white when hovered or selected)
             boolean strong = fill == P_BG || fill == BTN_FILL_HOVER || fill == 0xFFE6E6E6;
@@ -1329,7 +1363,7 @@ public class ReliableScreen extends Screen {
     }
 
     /** Sunken box (inventory slot style): dark on top/left, white on bottom/right. */
-    private static void sunken(GuiGraphics g, int x, int y, int w, int h, int fill) {
+    private static void sunken(GuiGraphicsExtractor g, int x, int y, int w, int h, int fill) {
         if (CFG_STYLE) {
             // Config look: plain dark see-through fill, like the Config screen's slots and rows
             int f = fill == ROW_FILL_HOVER ? 0x90101010 : fill == ROW_FILL ? 0x70000000 : 0x60000000;
@@ -1345,7 +1379,7 @@ public class ReliableScreen extends Screen {
     }
 
     /** The creative-inventory window: black outline with cut corners, 2px bevel, light grey fill. */
-    private static void creativePanel(GuiGraphics g, int x0, int y0, int x1, int y1) {
+    private static void creativePanel(GuiGraphicsExtractor g, int x0, int y0, int x1, int y1) {
         if (CFG_STYLE) return; // Config look: no window, just the blurred world behind
         g.fill(x0, y0 - 1, x1, y0, P_OUTLINE);
         g.fill(x0, y1, x1, y1 + 1, P_OUTLINE);
@@ -1358,7 +1392,7 @@ public class ReliableScreen extends Screen {
         g.fill(x1 - 2, y0 + 2, x1, y1, P_SHADOW);
     }
 
-    private void renderClassic(GuiGraphics g, int mx, int my) {
+    private void renderClassic(GuiGraphicsExtractor g, int mx, int my) {
         // always laid out at full size; Window Size scales the finished window (see render)
         px0 = 8;
         py0 = 8;
@@ -1405,7 +1439,7 @@ public class ReliableScreen extends Screen {
         }
     }
 
-    private int classicTab(GuiGraphics g, int x, Tab t, int mx, int my) {
+    private int classicTab(GuiGraphicsExtractor g, int x, Tab t, int mx, int my) {
         if (GuiPrefs.tabIcons()) return classicIconTab(g, x, t, mx, my);
         int w = Ui.width(t.label) + 16;
         int y = py0 + 5;
@@ -1432,7 +1466,7 @@ public class ReliableScreen extends Screen {
      * Creative-inventory tab that reaches down to the edge under the header. Idle tabs stand on that edge;
      * the open tab runs through it, so it joins the window below like the creative inventory's open tab.
      */
-    private void connectedTab(GuiGraphics g, int x, int y, int w, boolean active, boolean hover) {
+    private void connectedTab(GuiGraphicsExtractor g, int x, int y, int w, boolean active, boolean hover) {
         int edge = py0 + TAB_EDGE;
         g.fill(x, y - 1, x + w, y, P_OUTLINE);
         g.fill(x - 1, y, x, edge, P_OUTLINE);
@@ -1459,15 +1493,15 @@ public class ReliableScreen extends Screen {
     }
 
     /** Light creative-inventory tab: black outline, light grey face with white/dark bevels; whiter when lit. */
-    private static void creativeTab(GuiGraphics g, int x, int y, int w, boolean lit) {
+    private static void creativeTab(GuiGraphicsExtractor g, int x, int y, int w, boolean lit) {
         creativeTab(g, x, y, w, 16, lit);
     }
 
-    private static void creativeTab(GuiGraphics g, int x, int y, int w, int h, boolean lit) {
+    private static void creativeTab(GuiGraphicsExtractor g, int x, int y, int w, int h, boolean lit) {
         creativeTab(g, x, y, w, h, lit ? 0xFFE6E6E6 : P_BG);
     }
 
-    private static void creativeTab(GuiGraphics g, int x, int y, int w, int h, int fill) {
+    private static void creativeTab(GuiGraphicsExtractor g, int x, int y, int w, int h, int fill) {
         g.fill(x, y - 1, x + w, y, P_OUTLINE);
         g.fill(x, y + h, x + w, y + h + 1, P_OUTLINE);
         g.fill(x - 1, y, x, y + h, P_OUTLINE);
@@ -1476,7 +1510,7 @@ public class ReliableScreen extends Screen {
     }
 
     /** Tab drawn as an icon: chest = Items, crafting table = Recipes, command block = Settings. */
-    private int classicIconTab(GuiGraphics g, int x, Tab t, int mx, int my) {
+    private int classicIconTab(GuiGraphicsExtractor g, int x, Tab t, int mx, int my) {
         // square 20x20 tab, filling the header from just under the window edge to just above the divider
         int size = 20;
         int y = py0 + 3;
@@ -1516,7 +1550,7 @@ public class ReliableScreen extends Screen {
         return Ui.width(label) + 12;
     }
 
-    private int classicButton(GuiGraphics g, int x, int y, String label, int textColor, int mx, int my, boolean enabled, Runnable action) {
+    private int classicButton(GuiGraphicsExtractor g, int x, int y, String label, int textColor, int mx, int my, boolean enabled, Runnable action) {
         int w = classicButtonWidth(label);
         boolean hover = enabled && in(mx, my, x, y, w, 16);
         if (CFG_STYLE) {
@@ -1546,7 +1580,7 @@ public class ReliableScreen extends Screen {
      * Hint text at the bottom of the window. It wraps onto a second line instead of being cut off; a status
      * message (shown for a few seconds after an action) takes this space over while it is visible.
      */
-    private void classicHint(GuiGraphics g, String text, int color) {
+    private void classicHint(GuiGraphicsExtractor g, String text, int color) {
         if (statusShowing()) return;
         int maxW = px1 - px0 - 16;
         List<String> lines = Ui.wrapLines(text, maxW);
@@ -1558,7 +1592,7 @@ public class ReliableScreen extends Screen {
     }
 
     /** Creative-style scrollbar: sunken track with a raised grey knob. */
-    private void classicScrollbar(GuiGraphics g, int x, int y0, int y1, int scroll, int maxScroll, int visible, int total,
+    private void classicScrollbar(GuiGraphicsExtractor g, int x, int y0, int y1, int scroll, int maxScroll, int visible, int total,
                                   IntConsumer setScroll) {
         if (maxScroll <= 0) return;
         int h = y1 - y0 - 2;
@@ -1577,7 +1611,7 @@ public class ReliableScreen extends Screen {
     }
 
     /** Inventory slot drawn in the same 18px cell the old layout used. */
-    private static void slot(GuiGraphics g, int x, int y, boolean hover) {
+    private static void slot(GuiGraphicsExtractor g, int x, int y, boolean hover) {
         sunken(g, x, y, SLOT - 1, SLOT - 1, SLOT_FILL);
         if (hover) g.fill(x + 1, y + 1, x + SLOT - 2, y + SLOT - 2, 0x80FFFFFF);
     }
@@ -1596,7 +1630,7 @@ public class ReliableScreen extends Screen {
     }
 
     /** Draws the three-line menu button. */
-    private void classicMenuButton(GuiGraphics g, int x, int y, int mx, int my) {
+    private void classicMenuButton(GuiGraphicsExtractor g, int x, int y, int mx, int my) {
         boolean hover = in(mx, my, x, y, 16, 16);
         if (CFG_STYLE) {
             raised(g, x, y, 16, 16, sizeMenuOpen ? BTN_FILL_HOVER : (hover ? BTN_FILL_HOVER : BTN_FILL));
@@ -1615,7 +1649,7 @@ public class ReliableScreen extends Screen {
     }
 
     /** Dropdown listing the icon sizes, drawn above everything else in the tab. */
-    private void classicSizeMenu(GuiGraphics g, int rightX, int y, int mx, int my) {
+    private void classicSizeMenu(GuiGraphicsExtractor g, int rightX, int y, int mx, int my) {
         int rowH = 14;
         int w = 0;
         for (String n : ICON_SCALE_NAMES) w = Math.max(w, Ui.width(n));
@@ -1626,8 +1660,8 @@ public class ReliableScreen extends Screen {
         sizeMenuY = y;
         sizeMenuW = w;
         sizeMenuH = h;
-        g.pose().pushPose();
-        g.pose().translate(0f, 0f, 400f);
+        g.nextStratum(); // pop-up menu: its own layer, above everything drawn so far
+        g.pose().pushMatrix();
         if (CFG_STYLE) {
             g.fill(x, y, x + w, y + h, 0xF0101010); // opaque enough to read over the item grid
             Ui.outline(g, x, y, w, h, Ui.BTN_BORDER);
@@ -1649,14 +1683,14 @@ public class ReliableScreen extends Screen {
                 itemScroll = 0;
             }));
         }
-        g.pose().popPose();
+        g.pose().popMatrix();
     }
 
     private boolean mouseInSizeMenu(double mx, double my) {
         return sizeMenuOpen && in(mx, my, sizeMenuX - 1, sizeMenuY - 1, sizeMenuW + 2, sizeMenuH + 2);
     }
 
-    private void classicItems(GuiGraphics g, int mx, int my) {
+    private void classicItems(GuiGraphicsExtractor g, int mx, int my) {
         int y = py0 + 31;
         String filterLabel = "Show: " + itemFilter.label;
         String reloadLabel = "Run /reload";
@@ -1723,8 +1757,7 @@ public class ReliableScreen extends Screen {
         }
         addGridHit(gx0, gy0, cols, rows, cell, start, end);
 
-        g.pose().pushPose();
-        g.pose().translate(0f, 0f, 250f);
+        g.pose().pushMatrix();
         boolean badgeMark = GuiPrefs.removedMarkIndex() == 1;
         for (int i = start; i < end; i++) {
             int idx = i - start;
@@ -1740,7 +1773,7 @@ public class ReliableScreen extends Screen {
             }
             if (hovered == e) g.fill(sx + 1, sy + 1, sx + cell - 1, sy + cell - 1, 0x80FFFFFF);
         }
-        g.pose().popPose();
+        g.pose().popMatrix();
 
         classicScrollbar(g, px1 - 10, gy0, gy0 + rows * cell, itemScroll, maxScroll, rows, totalRows, v -> itemScroll = v);
         if (visibleItems.isEmpty()) cText(g, "No items match.", gx0, gy0 + 4, TEXT_MID);
@@ -1757,7 +1790,7 @@ public class ReliableScreen extends Screen {
      * whole screen pixels at an even pixel size: at in-between sizes, block icons can otherwise pick up a
      * sliver of a neighbouring texture where two faces meet (a thin grey line down the middle).
      */
-    private void renderScaledItem(GuiGraphics g, ItemStack stack, int x, int y, float scale) {
+    private void renderScaledItem(GuiGraphicsExtractor g, ItemStack stack, int x, int y, float scale) {
         float s = classic ? uiScale() : 1f;
         if (s != 1f) {
             double gs = Minecraft.getInstance().getWindow().getGuiScale();
@@ -1769,22 +1802,22 @@ public class ReliableScreen extends Screen {
             float lx = (float) ((rx / gs - width / 2.0) / s + width / 2.0);
             float ly = (float) ((ry / gs - height / 2.0) / s + height / 2.0);
             float sc = (float) (px / (16.0 * k));
-            g.pose().pushPose();
-            g.pose().translate(lx, ly, 0f);
-            g.pose().scale(sc, sc, 1f);
-            g.renderFakeItem(stack, 0, 0);
-            g.pose().popPose();
+            g.pose().pushMatrix();
+            g.pose().translate(lx, ly);
+            g.pose().scale(sc, sc);
+            g.fakeItem(stack, 0, 0);
+            g.pose().popMatrix();
             return;
         }
         if (scale == 1.0f) {
-            g.renderFakeItem(stack, x, y);
+            g.fakeItem(stack, x, y);
             return;
         }
-        g.pose().pushPose();
-        g.pose().translate((float) x, (float) y, 0f);
-        g.pose().scale(scale, scale, 1f);
-        g.renderFakeItem(stack, 0, 0);
-        g.pose().popPose();
+        g.pose().pushMatrix();
+        g.pose().translate((float) x, (float) y);
+        g.pose().scale(scale, scale);
+        g.fakeItem(stack, 0, 0);
+        g.pose().popMatrix();
     }
 
     /** Diagonal cross filling a size x size square with a small margin. */
@@ -1818,11 +1851,11 @@ public class ReliableScreen extends Screen {
         return MARK_X;
     }
 
-    private static void drawRemovedMark(GuiGraphics g, int x, int y, int size, boolean badge) {
-        g.pose().pushPose();
-        g.pose().translate((float) x, (float) y, 0f);
+    private static void drawRemovedMark(GuiGraphicsExtractor g, int x, int y, int size, boolean badge) {
+        g.pose().pushMatrix();
+        g.pose().translate((float) x, (float) y);
         float s = size / 16f;
-        g.pose().scale(s, s, 1f);
+        g.pose().scale(s, s);
         if (badge) {
             g.fill(7, 7, 16, 16, 0xFF000000);
             g.fill(8, 8, 15, 15, 0xFFC81E1E);
@@ -1833,7 +1866,7 @@ public class ReliableScreen extends Screen {
         } else {
             for (int[] p : markX()) g.fill(p[0], p[1], p[0] + 1, p[1] + 1, p[2]);
         }
-        g.pose().popPose();
+        g.pose().popMatrix();
     }
 
     private List<Component> itemTooltip(ItemEntry e) {
@@ -1861,7 +1894,7 @@ public class ReliableScreen extends Screen {
         return lines;
     }
 
-    private void classicRecipes(GuiGraphics g, int mx, int my) {
+    private void classicRecipes(GuiGraphicsExtractor g, int mx, int my) {
         int y = py0 + 31;
         boolean dev = recipeDevMode();
         String modeLabel = showDeletedRecipes ? "Deleted this session (" + DELETED_RECIPES.size() + ")" : "Active recipes";
@@ -1913,7 +1946,7 @@ public class ReliableScreen extends Screen {
             classicRecipeGrid(g, mx, my, lx0, ly0, lx1, rows);
             classicScrollbar(g, px1 - 10, ly0, ly0 + rows * rowH, recipeScroll, maxScroll, rows, visibleRecipes.size(), v -> recipeScroll = v);
             if (visibleRecipes.isEmpty()) {
-                cText(g, showDeletedRecipes ? "Nothing deleted this session." : "No recipes match.", lx0, ly0 + 4, TEXT_MID);
+                cText(g, Ui.clip(emptyRecipesText(), lx1 - lx0), lx0, ly0 + 4, TEXT_MID);
             }
             return;
         }
@@ -1987,7 +2020,7 @@ public class ReliableScreen extends Screen {
 
         classicScrollbar(g, px1 - 10, ly0, ly0 + rows * ROW_H, recipeScroll, maxScroll, rows, visibleRecipes.size(), v -> recipeScroll = v);
         if (visibleRecipes.isEmpty()) {
-            cText(g, showDeletedRecipes ? "Nothing deleted this session." : "No recipes match.", lx0, ly0 + 4, TEXT_MID);
+            cText(g, Ui.clip(emptyRecipesText(), lx1 - lx0), lx0, ly0 + 4, TEXT_MID);
         }
     }
 
@@ -1999,7 +2032,7 @@ public class ReliableScreen extends Screen {
     private static final float ROW_ICON_SCALE = 0.875f;
 
     /** Recipes laid out like the crafting table: name on the left, 3x3 grid, arrow, big output slot, button. */
-    private void classicRecipeGrid(GuiGraphics g, int mx, int my, int lx0, int ly0, int lx1, int rows) {
+    private void classicRecipeGrid(GuiGraphicsExtractor g, int mx, int my, int lx0, int ly0, int lx1, int rows) {
         int btnW = 52;
         long now = System.currentTimeMillis();
         for (int i = 0; i < rows && recipeScroll + i < visibleRecipes.size(); i++) {
@@ -2061,10 +2094,9 @@ public class ReliableScreen extends Screen {
                     String count = String.valueOf(r.output.getCount());
                     // in the slot's bottom-right corner, inside the border (text + shadow end 1px short of it),
                     // drawn well above the item model so no part of the block can cover it
-                    g.pose().pushPose();
-                    g.pose().translate(0f, 0f, 300f);
-                    Ui.draw(g, count, outX + 23 - Ui.width(count), outY + 15, 0xFFFFFFFF);
-                    g.pose().popPose();
+                    g.pose().pushMatrix();
+                                Ui.draw(g, count, outX + 23 - Ui.width(count), outY + 15, 0xFFFFFFFF);
+                    g.pose().popMatrix();
                 }
                 if (in(mx, my, outX, outY, 26, 26)) {
                     setTooltip(List.of(Ui.text(r.outputName), Ui.text(r.outputId).withStyle(ChatFormatting.DARK_GRAY)), mx, my);
@@ -2105,12 +2137,12 @@ public class ReliableScreen extends Screen {
      * Config look: hairlines (one real screen pixel wide) between the 3x3 cells, with no border around the grid. They sit on the
      * cell edges, outside the 16px icons, so they never cover an item.
      */
-    private void drawGridLines(GuiGraphics g, int gridX, int gridY) {
+    private void drawGridLines(GuiGraphicsExtractor g, int gridX, int gridY) {
         float k = pixelsPerUnit();
         int size = Math.round(54 * k);
-        g.pose().pushPose();
-        g.pose().translate((float) gridX, (float) gridY, 0f);
-        g.pose().scale(1f / k, 1f / k, 1f); // draw in real pixels from here on
+        g.pose().pushMatrix();
+        g.pose().translate((float) gridX, (float) gridY);
+        g.pose().scale(1f / k, 1f / k); // draw in real pixels from here on
         // only the two inner lines each way: no outer square around the grid
         // 2 real pixels wide, centred on the line between two cells; horizontal lines skip the crossings
         // so the see-through colour isn't drawn twice there
@@ -2121,26 +2153,26 @@ public class ReliableScreen extends Screen {
             g.fill(a + 1, off - 1, b - 1, off + 1, GRID_LINE);
             g.fill(b + 1, off - 1, size, off + 1, GRID_LINE);
         }
-        g.pose().popPose();
+        g.pose().popMatrix();
     }
 
     /** One-real-pixel outline of a box given in layout coordinates. */
-    private void hairlineBox(GuiGraphics g, int x, int y, int w, int h, int color) {
+    private void hairlineBox(GuiGraphicsExtractor g, int x, int y, int w, int h, int color) {
         float k = pixelsPerUnit();
         int pw = Math.round(w * k);
         int ph = Math.round(h * k);
-        g.pose().pushPose();
-        g.pose().translate((float) x, (float) y, 0f);
-        g.pose().scale(1f / k, 1f / k, 1f);
+        g.pose().pushMatrix();
+        g.pose().translate((float) x, (float) y);
+        g.pose().scale(1f / k, 1f / k);
         g.fill(0, 0, pw, 1, color);
         g.fill(0, ph - 1, pw, ph, color);
         g.fill(0, 1, 1, ph - 1, color);
         g.fill(pw - 1, 1, pw, ph - 1, color);
-        g.pose().popPose();
+        g.pose().popMatrix();
     }
 
     /** Grey crafting-table style arrow, 22px wide, centred on y. */
-    private static void drawCraftingArrow(GuiGraphics g, int x, int y) {
+    private static void drawCraftingArrow(GuiGraphicsExtractor g, int x, int y) {
         int c = SLOT_FILL;
         g.fill(x, y - 2, x + 15, y + 2, c);
         for (int i = 0; i < 7; i++) {
@@ -2152,7 +2184,7 @@ public class ReliableScreen extends Screen {
      * One full-width column of whole rows (headers and switches). Scrolls by row, so a row is either
      * fully drawn or not drawn at all, and labels get the whole panel width.
      */
-    private void classicSettings(GuiGraphics g, int mx, int my) {
+    private void classicSettings(GuiGraphicsExtractor g, int mx, int my) {
         int top = py0 + 32;
         int bottom = py1 - 30;
         int x = px0 + 8;
@@ -2207,12 +2239,12 @@ public class ReliableScreen extends Screen {
     }
 
     /** Bold section heading in the in-world settings tab. */
-    private static void cHeading(GuiGraphics g, String s, int x, int y) {
+    private static void cHeading(GuiGraphicsExtractor g, String s, int x, int y) {
         if (CFG_STYLE) Ui.draw(g, Ui.bold(s), x, y, styleColor(TEXT_DARK));
         else Ui.drawFlat(g, Ui.bold(s), x, y, TEXT_DARK);
     }
 
-    private void drawSettingsRow(GuiGraphics g, Object row, int x, int y, int w, int mx, int my) {
+    private void drawSettingsRow(GuiGraphicsExtractor g, Object row, int x, int y, int w, int mx, int my) {
         {
             if (row instanceof Choice c) {
                 drawChoiceRow(g, c, x, y, w, mx, my);
@@ -2253,7 +2285,7 @@ public class ReliableScreen extends Screen {
 
     // ---------------------------------------------------------------- shared helpers
 
-    private void drawScrollbar(GuiGraphics g, int x, int y0, int y1, int scroll, int maxScroll, int visible, int total,
+    private void drawScrollbar(GuiGraphicsExtractor g, int x, int y0, int y1, int scroll, int maxScroll, int visible, int total,
                                IntConsumer setScroll) {
         if (maxScroll <= 0) return;
         g.fill(x, y0, x + 4, y1, 0x80000000);
@@ -2313,9 +2345,10 @@ public class ReliableScreen extends Screen {
     }
 
     @Override
-    public boolean mouseDragged(double mx, double my, int button, double dx, double dy) {
-        mx = toLayoutX(mx);
-        my = toLayoutY(my);
+    public boolean mouseDragged(MouseButtonEvent event, double dx, double dy) {
+        double mx = toLayoutX(event.x());
+        double my = toLayoutY(event.y());
+        int button = event.button();
         if (draggingBar != null && button == 0) {
             draggingBar.dragTo(my, dragGrabOffset);
             return true;
@@ -2328,7 +2361,8 @@ public class ReliableScreen extends Screen {
     }
 
     @Override
-    public boolean mouseReleased(double mx, double my, int button) {
+    public boolean mouseReleased(MouseButtonEvent event) {
+        int button = event.button();
         if (button == 0 && (draggingBar != null || draggingSlider != null)) {
             if (draggingSlider != null && !draggingSlider.live() && sliderPreview >= 0) {
                 draggingSlider.choice().set().accept(sliderPreview);
@@ -2375,9 +2409,10 @@ public class ReliableScreen extends Screen {
     // ================================================================ input
 
     @Override
-    public boolean mouseClicked(double mx, double my, int button) {
-        mx = toLayoutX(mx);
-        my = toLayoutY(my);
+    public boolean mouseClicked(MouseButtonEvent event, boolean doubleClick) {
+        double mx = toLayoutX(event.x());
+        double my = toLayoutY(event.y());
+        int button = event.button();
         TextField active = activeSearch();
         if (button == 1 && active != null && active.contains(mx, my)) {
             active.text = "";
@@ -2426,7 +2461,9 @@ public class ReliableScreen extends Screen {
     }
 
     @Override
-    public boolean keyPressed(int key, int scan, int mods) {
+    public boolean keyPressed(KeyEvent event) {
+        int key = event.key();
+        int mods = event.modifiers();
         if (key == 256 && sizeMenuOpen) { // ESC closes the size menu first
             sizeMenuOpen = false;
             return true;
@@ -2452,16 +2489,17 @@ public class ReliableScreen extends Screen {
             }
             if (key != 256) return true; // swallow other keys while typing; ESC still closes
         }
-        return super.keyPressed(key, scan, mods);
+        return super.keyPressed(event);
     }
 
     @Override
-    public boolean charTyped(char c, int mods) {
+    public boolean charTyped(CharacterEvent event) {
         TextField active = activeSearch();
+        int c = event.codepoint();
         if (active == null || c < 32 || c == 127) return false;
         active.focused = true;
         if (active.text.length() < 80) {
-            active.text += c;
+            active.text += event.codepointAsString();
             onSearchChanged();
         }
         return true;
@@ -2530,6 +2568,8 @@ public class ReliableScreen extends Screen {
         String outputId = "";
         /** Kept so ingredients can be looked up later, only for rows that are actually shown. */
         private Recipe<?> recipe;
+        private RecipeDisplay display;
+        private ContextMap ctx;
         private List<ItemStack[]> ingredients;
         /** 3x3 crafting-grid layout (row-major); null = empty cell. */
         private ItemStack[][] grid;
@@ -2546,28 +2586,56 @@ public class ReliableScreen extends Screen {
             return grid;
         }
 
+        private ItemStack[] stacks(SlotDisplay slot) {
+            if (slot == null || ctx == null) return null;
+            List<ItemStack> list = slot.resolveForStacks(ctx);
+            List<ItemStack> kept = new ArrayList<>();
+            for (ItemStack st : list) if (st != null && !st.isEmpty()) kept.add(st);
+            return kept.isEmpty() ? null : kept.toArray(new ItemStack[0]);
+        }
+
+        private ItemStack[] stacks(Ingredient ing) {
+            if (ing == null || ing.isEmpty()) return null;
+            return stacks(ing.display());
+        }
+
         private void resolveIngredients() {
             ingredients = new ArrayList<>();
             grid = new ItemStack[9][];
-            if (recipe == null) return;
+            if (recipe == null && display == null) return;
             try {
                 List<ItemStack[]> positioned = new ArrayList<>(); // keeps empty cells as null
-                for (Ingredient ing : recipe.getIngredients()) {
-                    ItemStack[] items = (ing == null || ing.isEmpty()) ? null : ing.getItems();
-                    if (items != null && items.length == 0) items = null;
-                    positioned.add(items);
-                    if (items != null) ingredients.add(items);
-                }
                 int w = 0, h = 0;
-                if (recipe instanceof ShapedRecipe shaped) {
-                    w = shaped.getWidth();
-                    h = shaped.getHeight();
+                boolean smithing = false;
+                List<SlotDisplay> slots = null;
+                if (display instanceof ShapedCraftingRecipeDisplay shaped) {
+                    slots = shaped.ingredients();
+                    w = shaped.width();
+                    h = shaped.height();
+                } else if (display instanceof ShapelessCraftingRecipeDisplay shapeless) {
+                    slots = shapeless.ingredients();
+                } else if (display instanceof FurnaceRecipeDisplay furnace) {
+                    slots = List.of(furnace.ingredient());
+                } else if (display instanceof StonecutterRecipeDisplay cutter) {
+                    slots = List.of(cutter.input());
+                } else if (display instanceof SmithingRecipeDisplay smith) {
+                    slots = List.of(smith.template(), smith.base(), smith.addition());
+                    smithing = true;
                 }
+                if (slots != null && ctx != null) {
+                    for (SlotDisplay slot : slots) positioned.add(stacks(slot));
+                } else if (recipe != null) {
+                    // other recipe types: fall back to the recipe's ingredient list
+                    for (Ingredient ing : recipe.placementInfo().ingredients()) positioned.add(stacks(ing));
+                }
+                for (ItemStack[] items : positioned) if (items != null) ingredients.add(items);
                 if (w > 0 && h > 0 && w <= 3 && h <= 3) {
                     // shaped: keep the real pattern positions
                     for (int i = 0; i < positioned.size() && i < w * h; i++) {
                         grid[(i / w) * 3 + (i % w)] = positioned.get(i);
                     }
+                } else if (smithing) {
+                    for (int i = 0; i < positioned.size() && i < 3; i++) grid[3 + i] = positioned.get(i); // middle row
                 } else if (ingredients.size() == 1) {
                     grid[4] = ingredients.get(0); // single input (smelting, stonecutting...) in the centre
                 } else {
@@ -2576,31 +2644,47 @@ public class ReliableScreen extends Screen {
             } catch (Throwable ignored) {}
         }
 
-        static RecipeEntry of(RecipeHolder<?> holder, RegistryAccess access) {
+        static RecipeEntry of(RecipeHolder<?> holder, ContextMap ctx) {
             RecipeEntry e = new RecipeEntry();
-            ResourceLocation rid = holder.id();
+            Identifier rid = holder.id().identifier();
             e.id = rid.toString();
             e.ns = rid.getNamespace();
             Recipe<?> recipe = holder.value();
             try {
-                ResourceLocation typeId = BuiltInRegistries.RECIPE_TYPE.getKey(recipe.getType());
+                Identifier typeId = BuiltInRegistries.RECIPE_TYPE.getKey(recipe.getType());
                 e.type = typeId == null ? "?" : typeId.getPath();
             } catch (Throwable t) {
                 e.type = "?";
             }
-            if (access != null) {
+            e.ctx = ctx;
+            try {
+                List<RecipeDisplay> displays = recipe.display();
+                if (displays != null && !displays.isEmpty()) e.display = displays.get(0);
+            } catch (Throwable ignored) {}
+            if (e.display != null && ctx != null) {
                 try {
-                    ItemStack out = recipe.getResultItem(access);
+                    ItemStack out = e.display.result().resolveForFirstStack(ctx);
                     if (out != null && !out.isEmpty()) {
                         e.output = out;
                         e.outputName = out.getHoverName().getString();
-                        ResourceLocation oid = BuiltInRegistries.ITEM.getKey(out.getItem());
+                        Identifier oid = BuiltInRegistries.ITEM.getKey(out.getItem());
                         e.outputId = oid == null ? "" : oid.toString();
                     }
                 } catch (Throwable ignored) {}
             }
             e.recipe = recipe; // ingredients are resolved later, only when the row is shown
             e.searchText = (e.id + " " + e.type + " " + e.outputName + " " + e.outputId).toLowerCase(Locale.ROOT);
+            return e;
+        }
+
+        /** A recipe this game doesn't know (deleted by command on a server that sent no recipes). */
+        static RecipeEntry unknown(String id) {
+            RecipeEntry e = new RecipeEntry();
+            e.id = id;
+            int colon = id.indexOf(':');
+            e.ns = colon > 0 ? id.substring(0, colon) : "minecraft";
+            e.type = "?";
+            e.searchText = id.toLowerCase(Locale.ROOT);
             return e;
         }
     }
@@ -2655,7 +2739,7 @@ public class ReliableScreen extends Screen {
             return in(mx, my, x, y, w, h);
         }
 
-        void render(GuiGraphics g, int x, int y, int w, int h, List<Hit> hits) {
+        void render(GuiGraphicsExtractor g, int x, int y, int w, int h, List<Hit> hits) {
             this.x = x;
             this.y = y;
             this.w = w;
@@ -2678,7 +2762,7 @@ public class ReliableScreen extends Screen {
         }
 
         /** In-world look: the creative inventory's search box (Creative style) or a dark box (Config style). */
-        void renderClassic(GuiGraphics g, int x, int y, int w, int h, List<Hit> hits) {
+        void renderClassic(GuiGraphicsExtractor g, int x, int y, int w, int h, List<Hit> hits) {
             this.x = x;
             this.y = y;
             this.w = w;

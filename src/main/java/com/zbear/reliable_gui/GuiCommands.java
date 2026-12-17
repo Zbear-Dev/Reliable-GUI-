@@ -15,12 +15,13 @@ import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.Commands;
 import net.minecraft.commands.SharedSuggestionProvider;
-import net.minecraft.commands.arguments.ResourceLocationArgument;
+import net.minecraft.commands.arguments.IdentifierArgument;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.network.chat.Component;
-import net.minecraft.resources.ResourceLocation;
+import net.minecraft.resources.Identifier;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.crafting.RecipeHolder;
+import net.minecraft.server.permissions.Permissions;
 import net.minecraft.world.item.crafting.RecipeManager;
 
 import java.util.ArrayList;
@@ -54,12 +55,8 @@ public final class GuiCommands {
             SharedSuggestionProvider.suggestResource(parseAll(blacklist()), builder);
 
     private static final SuggestionProvider<CommandSourceStack> ALL_RECIPES = (ctx, builder) -> {
-        List<ResourceLocation> ids = new ArrayList<>();
-        RecipeManager rm = recipeManager();
-        if (rm != null) {
-            Collection<RecipeHolder<?>> recipes = rm.getRecipes();
-            if (recipes != null) for (RecipeHolder<?> h : recipes) ids.add(h.id());
-        }
+        List<Identifier> ids = new ArrayList<>();
+        for (RecipeHolder<?> h : ClientRecipes.all()) ids.add(ClientRecipes.id(h));
         return SharedSuggestionProvider.suggestResource(ids, builder);
     };
 
@@ -76,20 +73,20 @@ public final class GuiCommands {
 
         root.then(Commands.literal("remove")
                 .then(Commands.literal("item")
-                        .then(Commands.argument("id", ResourceLocationArgument.id()).suggests(ALL_ITEMS)
-                                .executes(ctx -> changeItem(ResourceLocationArgument.getId(ctx, "id"), true))))
+                        .then(Commands.argument("id", IdentifierArgument.id()).suggests(ALL_ITEMS)
+                                .executes(ctx -> changeItem(IdentifierArgument.getId(ctx, "id"), true))))
                 .then(Commands.literal("hand").executes(ctx -> removeHand()))
                 .then(Commands.literal("recipe")
-                        .then(Commands.argument("id", ResourceLocationArgument.id()).suggests(ALL_RECIPES)
-                                .executes(ctx -> removeRecipe(ResourceLocationArgument.getId(ctx, "id"))))));
+                        .then(Commands.argument("id", IdentifierArgument.id()).suggests(ALL_RECIPES)
+                                .executes(ctx -> removeRecipe(IdentifierArgument.getId(ctx, "id"))))));
 
         root.then(Commands.literal("restore")
                 .then(Commands.literal("item")
-                        .then(Commands.argument("id", ResourceLocationArgument.id()).suggests(REMOVED_ITEMS)
-                                .executes(ctx -> changeItem(ResourceLocationArgument.getId(ctx, "id"), false))))
+                        .then(Commands.argument("id", IdentifierArgument.id()).suggests(REMOVED_ITEMS)
+                                .executes(ctx -> changeItem(IdentifierArgument.getId(ctx, "id"), false))))
                 .then(Commands.literal("recipe")
-                        .then(Commands.argument("id", ResourceLocationArgument.id()).suggests(DELETED_RECIPES)
-                                .executes(ctx -> restoreRecipe(ResourceLocationArgument.getId(ctx, "id"))))));
+                        .then(Commands.argument("id", IdentifierArgument.id()).suggests(DELETED_RECIPES)
+                                .executes(ctx -> restoreRecipe(IdentifierArgument.getId(ctx, "id"))))));
 
         root.then(Commands.literal("list")
                 .then(Commands.literal("items").executes(ctx -> listItems()))
@@ -108,7 +105,7 @@ public final class GuiCommands {
         return 1;
     }
 
-    private static int changeItem(ResourceLocation id, boolean remove) {
+    private static int changeItem(Identifier id, boolean remove) {
         String key = id.toString();
         if (remove && !BuiltInRegistries.ITEM.containsKey(id)) {
             error("Unknown item: " + key);
@@ -147,18 +144,18 @@ public final class GuiCommands {
             error("Your main hand is empty.");
             return 0;
         }
-        ResourceLocation id = BuiltInRegistries.ITEM.getKey(stack.getItem());
+        Identifier id = BuiltInRegistries.ITEM.getKey(stack.getItem());
         return changeItem(id, true);
     }
 
-    private static int removeRecipe(ResourceLocation id) {
-        RecipeManager rm = recipeManager();
-        if (rm == null) {
+    private static int removeRecipe(Identifier id) {
+        if (Minecraft.getInstance().getConnection() == null) {
             error("Join a world to delete recipes.");
             return 0;
         }
-        Optional<RecipeHolder<?>> holder = rm.byKey(id);
-        if (holder.isEmpty()) {
+        // only check the id when this game knows the full recipe list; otherwise the server checks it
+        RecipeHolder<?> holder = ClientRecipes.available() ? ClientRecipes.byId(id) : null;
+        if (ClientRecipes.available() && holder == null) {
             error("Unknown recipe: " + id);
             return 0;
         }
@@ -173,7 +170,7 @@ public final class GuiCommands {
             return 0;
         }
         LocalPlayer self = Minecraft.getInstance().player;
-        if (!GuiPrefs.chatMessages() && (self == null || !self.hasPermissions(2))) {
+        if (!GuiPrefs.chatMessages() && (self == null || !self.permissions().hasPermission(Permissions.COMMANDS_GAMEMASTER))) {
             return 0; // chat messages are off, and Reliable Recipes would only explain this in chat
         }
         GuiPrefs.noteGuiAction();
@@ -184,12 +181,12 @@ public final class GuiCommands {
             sent = false;
         }
         if (!sent) return 0; // Reliable Recipes already explained why in chat
-        ReliableScreen.noteRecipeDeleted(holder.get());
+        ReliableScreen.noteRecipeDeleted(id, holder);
         info("Deleting recipe " + id + ". Undo with /reliablegui restore recipe " + id, ChatFormatting.RED);
         return 1;
     }
 
-    private static int restoreRecipe(ResourceLocation id) {
+    private static int restoreRecipe(Identifier id) {
         ClientPacketListener conn = Minecraft.getInstance().getConnection();
         if (conn == null) {
             error("Join a world to restore recipes.");
@@ -241,11 +238,6 @@ public final class GuiCommands {
 
     // ---------------------------------------------------------------- helpers
 
-    private static RecipeManager recipeManager() {
-        ClientPacketListener conn = Minecraft.getInstance().getConnection();
-        return conn == null ? null : conn.getRecipeManager();
-    }
-
     private static List<String> blacklist() {
         try {
             List<String> list = Minecraft.getInstance().getConnection() != null
@@ -257,10 +249,10 @@ public final class GuiCommands {
         }
     }
 
-    private static List<ResourceLocation> parseAll(List<String> ids) {
-        List<ResourceLocation> out = new ArrayList<>();
+    private static List<Identifier> parseAll(List<String> ids) {
+        List<Identifier> out = new ArrayList<>();
         for (String s : ids) {
-            ResourceLocation rl = ResourceLocation.tryParse(s);
+            Identifier rl = Identifier.tryParse(s);
             if (rl != null) out.add(rl);
         }
         return out;

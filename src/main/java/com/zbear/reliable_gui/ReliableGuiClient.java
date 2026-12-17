@@ -1,10 +1,10 @@
 package com.zbear.reliable_gui;
 
 import com.zbear.reliable_gui.screen.ReliableScreen;
-import com.mojang.blaze3d.platform.InputConstants;
 import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.screens.Screen;
+import net.minecraft.resources.Identifier;
 import net.neoforged.bus.api.IEventBus;
 import net.neoforged.fml.ModList;
 import net.neoforged.fml.event.lifecycle.FMLClientSetupEvent;
@@ -19,8 +19,12 @@ import java.util.function.Supplier;
 public final class ReliableGuiClient {
     private static final int GLFW_KEY_K = 75;
 
+    /** Controls category "Reliable GUI" (label from lang key key.category.reliable_gui.main). */
+    private static final KeyMapping.Category CATEGORY =
+            new KeyMapping.Category(Identifier.fromNamespaceAndPath("reliable_gui", "main"));
+
     public static final KeyMapping OPEN_KEY = new KeyMapping(
-            "key.reliable_gui.open", InputConstants.Type.KEYSYM, GLFW_KEY_K, "key.categories.reliable_gui");
+            "key.reliable_gui.open", GLFW_KEY_K, CATEGORY);
 
     private static Supplier<Screen> pendingScreen = null;
 
@@ -37,6 +41,8 @@ public final class ReliableGuiClient {
         NeoForge.EVENT_BUS.addListener(ReliableGuiClient::onClientTick);
         NeoForge.EVENT_BUS.addListener(ReliableGuiClient::onRegisterClientCommands);
         NeoForge.EVENT_BUS.addListener(ChatFilter::onSystemChat);
+        NeoForge.EVENT_BUS.addListener(ClientRecipes::onRecipesReceived);
+        NeoForge.EVENT_BUS.addListener(ClientRecipes::onLoggingOut);
     }
 
     /**
@@ -54,6 +60,7 @@ public final class ReliableGuiClient {
     }
 
     private static void onRegisterKeys(RegisterKeyMappingsEvent event) {
+        event.registerCategory(CATEGORY);
         event.register(OPEN_KEY);
     }
 
@@ -67,15 +74,15 @@ public final class ReliableGuiClient {
         while (OPEN_KEY.consumeClick()) {
             open = true;
         }
-        if (open && mc.player != null && mc.screen == null) {
-            mc.setScreen(new ReliableScreen(null, true)); // in-world: classic look
+        if (open && mc.player != null && Compat.currentScreen() == null) {
+            Compat.setScreen(new ReliableScreen(null, true)); // in-world: classic look
         }
-        if (pendingScreen != null && mc.screen == null) {
+        if (pendingScreen != null && Compat.currentScreen() == null) {
             Supplier<Screen> s = pendingScreen;
             pendingScreen = null;
-            if (mc.player != null) mc.setScreen(s.get());
+            if (mc.player != null) Compat.setScreen(s.get());
         }
-        if (mc.screen instanceof ReliableScreen screen) {
+        if (Compat.currentScreen() instanceof ReliableScreen screen) {
             screen.tickGui();
         }
     }
