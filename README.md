@@ -55,10 +55,10 @@ Commands marked Operator need permission level 2 on the server. In single-player
 
 ### Fabric
 
-| Minecraft | Fabric Loader | Fabric API | Reliable Remover | Reliable Recipes | Download |
-|---|---|---|---|---|---|
-| 1.21.1 | 0.19.5 or newer | any | 3.10.1 or newer | 3.9.1 or newer | `reliable_gui-1.0.0_1.21.1-fabric.jar` |
-| 26.1.2 | 0.19.5 or newer | any | 3.10.1 or newer | 3.9.1 or newer | `reliable_gui-1.0.0_26.1.2-fabric.jar` |
+| Minecraft | Fabric Loader | Fabric API | Mod Menu | Reliable Remover | Reliable Recipes | Download |
+|---|---|---|---|---|---|---|
+| 1.21.1 | 0.19.5 or newer | any | 11.0.5 or newer | 3.10.1 or newer | 3.9.1 or newer | `reliable_gui-1.0.0_1.21.1-fabric.jar` |
+| 26.1.2 | 0.19.5 or newer | any | 18.0.2 or newer | 3.10.1 or newer | 3.9.1 or newer | `reliable_gui-1.0.0_26.1.2-fabric.jar` |
 
 ## Requirements
 
