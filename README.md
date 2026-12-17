@@ -4,7 +4,7 @@ An unofficial in-game GUI for [Reliable Remover](https://modrinth.com/mod/reliab
 
 Made with modpack creators in mind: easy to use and lightweight.
 
-**Minecraft 1.21.1, 26.1.2, 26.2, 26.3 · NeoForge · Client-side (optional on servers for 26.x)**
+**NeoForge: 1.21.1, 26.1.2, 26.2, 26.3 · Fabric: 1.21.1, 26.1.2 · Client-side (optional on servers for 26.x)**
 
 ## Features
 
@@ -19,7 +19,8 @@ Made with modpack creators in mind: easy to use and lightweight.
 
 - Press **K** in a world (can be changed in Controls)
 - Run `/reliablegui`
-- Click **Config** next to Reliable GUI, Reliable Remover or Reliable Recipes in the Mods list
+- **NeoForge:** click **Config** next to Reliable GUI, Reliable Remover or Reliable Recipes in the Mods list
+- **Fabric:** click **Config** next to Reliable GUI in [Mod Menu](https://modrinth.com/mod/modmenu) (Reliable Remover and Reliable Recipes keep their own config screens there)
 
 ## Commands
 
@@ -43,6 +44,8 @@ Commands marked Operator need permission level 2 on the server. In single-player
 
 ## Versions
 
+### NeoForge
+
 | Minecraft | NeoForge | Reliable Remover | Reliable Recipes | Download |
 |---|---|---|---|---|
 | 1.21.1 | 21.1.205 or newer | 3.10.0 or newer | 3.9.0 or newer | `reliable_gui-1.0.0_1.21.1-neoforge.jar` |
@@ -50,14 +53,32 @@ Commands marked Operator need permission level 2 on the server. In single-player
 | 26.2 | 26.2.0.64 or newer | 3.10.1 or newer | 3.9.1 or newer | `reliable_gui-1.0.0_26.2-neoforge.jar` |
 | 26.3 | 26.3.0.16-beta or newer | 3.10.1 or newer | 3.9.1 or newer | `reliable_gui-1.0.0_26.3-neoforge.jar` |
 
+### Fabric
+
+| Minecraft | Fabric Loader | Fabric API | Reliable Remover | Reliable Recipes | Download |
+|---|---|---|---|---|---|
+| 1.21.1 | 0.19.5 or newer | any | 3.10.1 or newer | 3.9.1 or newer | `reliable_gui-1.0.0_1.21.1-fabric.jar` |
+| 26.1.2 | 0.19.5 or newer | any | 3.10.1 or newer | 3.9.1 or newer | `reliable_gui-1.0.0_26.1.2-fabric.jar` |
+
 ## Requirements
+
+### NeoForge
 
 | Mod | Where |
 |---|---|
-| NeoForge | Client and server |
-| Reliable Remover | Client and server |
-| Reliable Recipes | Client and server |
 | Reliable GUI | Client (on 26.x, optionally the server too; see below) |
+| Reliable Recipes | Client and server |
+| Reliable Remover | Client and server |
+
+### Fabric
+
+| Mod | Where |
+|---|---|
+| Fabric API | Client and server |
+| Reliable GUI | Client (on 26.x, optionally the server too; see below) |
+| Reliable Recipes | Client and server |
+| Reliable Remover | Client and server |
+| Mod Menu | Client |
 
 Reliable GUI is a front end. It sends requests to Reliable Remover and Reliable Recipes, which do the actual work on the server. You can join servers that don't have Reliable GUI installed.
 
@@ -66,14 +87,16 @@ Reliable GUI is a front end. It sends requests to Reliable Remover and Reliable 
 Since Minecraft 1.21.2, servers no longer send the full recipe list to players. On 26.x:
 
 - **Single-player:** the Recipes tab lists every recipe.
-- **On a server:** the Recipes tab lists recipes only if Reliable GUI is also installed on the server, which asks NeoForge to send them. Without it, the tab says the server sends no recipe list. Items, settings, and deleting recipes by command still work.
+- **On a server:** the Recipes tab lists recipes only if Reliable GUI is also installed on the server. On NeoForge it asks NeoForge to send them; on Fabric it marks every recipe type for Fabric API's recipe sync (both the server and the player need it for that). Without it, the tab says the server sends no recipe list. Items, settings, and deleting recipes by command still work.
 
-On 1.21.1, recipes are listed everywhere and Reliable GUI is never needed on the server.
+On 1.21.1 (NeoForge and Fabric), recipes are listed everywhere and Reliable GUI is never needed on the server.
+
+On 26.x, items can only be listed once you're in a world (Minecraft loads item data with the world), so the Items tab is empty when the GUI is opened from the Mods list on the title screen.
 
 ## Installation
 
-1. Install NeoForge for your Minecraft version.
-2. Put Reliable Remover, Reliable Recipes and the matching Reliable GUI jar in your `mods` folder (and on 26.x servers, optionally in the server's `mods` folder too).
+1. Install NeoForge, or Fabric Loader and Fabric API, for your Minecraft version.
+2. Put Reliable Remover, Reliable Recipes and the matching Reliable GUI jar (NeoForge or Fabric) in your `mods` folder (and on 26.x servers, optionally in the server's `mods` folder too).
 3. Launch the game and press **K** in a world.
 
 Your Reliable GUI settings are saved in `config/reliable_gui.properties`.
@@ -82,10 +105,12 @@ Your Reliable GUI settings are saved in `config/reliable_gui.properties`.
 
 This repository has no Gradle build files yet. To build, use the NeoForge MDK for your Minecraft version, copy the source into it, and add Reliable Remover and Reliable Recipes as compile-time dependencies.
 
-- **1.21.1:** the 1.21.1 source (`src/main`).
-- **26.x:** the 26.x source (`src/main` plus one `compat` folder). Use `compat/v2612` for 26.1.x and `compat/v262` for 26.2 and 26.3. See `BUILDING-26.md` for the details.
+- **NeoForge 1.21.1:** the 1.21.1 source (`src/main`).
+- **NeoForge 26.x:** the 26.x source (`src/main` plus one `compat` folder). Use `compat/v2612` for 26.1.x and `compat/v262` for 26.2 and 26.3. See `BUILDING-26.md` for the details.
+- **Fabric 26.1.2:** the Fabric 26.1.2 source, built against Minecraft's own (unobfuscated) names with the Fabric toolchain.
+- **Fabric 1.21.1:** the Fabric 1.21.1 source uses Mojang's names; build it with Fabric Loom and `loom.officialMojangMappings()`. See `BUILDING-fabric-1.21.1.md`.
 
-The 26.x versions need Java 25 to run.
+Each source zip contains the code for one loader and version range. The 26.x versions need Java 25 to run; the 1.21.1 versions need Java 21.
 
 ## License
 
