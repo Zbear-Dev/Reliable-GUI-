@@ -4,7 +4,7 @@ An unofficial in-game GUI for [Reliable Remover](https://modrinth.com/mod/reliab
 
 Made with modpack creators in mind: easy to use and lightweight.
 
-**Minecraft 1.21.1 · NeoForge · Client-side**
+**Minecraft 1.21.1, 26.1.2, 26.2, 26.3 · NeoForge · Client-side (optional on servers for 26.x)**
 
 ## Features
 
@@ -41,29 +41,51 @@ Made with modpack creators in mind: easy to use and lightweight.
 
 Commands marked Operator need permission level 2 on the server. In single-player, this means having cheats enabled. Recipe deletion also needs Dev Mode on in Reliable Recipes, both on your game and in the server's config.
 
+## Versions
+
+| Minecraft | NeoForge | Reliable Remover | Reliable Recipes | Download |
+|---|---|---|---|---|
+| 1.21.1 | 21.1.205 or newer | 3.10.0 or newer | 3.9.0 or newer | `reliable_gui-1.0.0_1.21.1-neoforge.jar` |
+| 26.1.2 | 26.1.2.76 or newer | 3.10.1 or newer | 3.9.1 or newer | `reliable_gui-1.0.0_26.1.2-neoforge.jar` |
+| 26.2 | 26.2.0.64 or newer | 3.10.1 or newer | 3.9.1 or newer | `reliable_gui-1.0.0_26.2-neoforge.jar` |
+| 26.3 | 26.3.0.16-beta or newer | 3.10.1 or newer | 3.9.1 or newer | `reliable_gui-1.0.0_26.3-neoforge.jar` |
+
 ## Requirements
 
-| Mod | Version | Where |
-|---|---|---|
-| Minecraft | 1.21.1 | Client and server |
-| NeoForge | 21.1.205 or newer | Client and server |
-| Reliable Remover | 3.10.0 or newer | Client and server |
-| Reliable Recipes | 3.9.0 or newer | Client and server |
-| Reliable GUI | — | Client only |
+| Mod | Where |
+|---|---|
+| NeoForge | Client and server |
+| Reliable Remover | Client and server |
+| Reliable Recipes | Client and server |
+| Reliable GUI | Client (on 26.x, optionally the server too; see below) |
 
-Reliable GUI is a front end only. It sends requests to Reliable Remover and Reliable Recipes, which do the actual work on the server. You can join servers that don't have Reliable GUI installed.
+Reliable GUI is a front end. It sends requests to Reliable Remover and Reliable Recipes, which do the actual work on the server. You can join servers that don't have Reliable GUI installed.
+
+### Recipes in multiplayer (26.x)
+
+Since Minecraft 1.21.2, servers no longer send the full recipe list to players. On 26.x:
+
+- **Single-player:** the Recipes tab lists every recipe.
+- **On a server:** the Recipes tab lists recipes only if Reliable GUI is also installed on the server, which asks NeoForge to send them. Without it, the tab says the server sends no recipe list. Items, settings, and deleting recipes by command still work.
+
+On 1.21.1, recipes are listed everywhere and Reliable GUI is never needed on the server.
 
 ## Installation
 
-1. Install NeoForge for Minecraft 1.21.1.
-2. Put Reliable Remover, Reliable Recipes and Reliable GUI in your `mods` folder.
+1. Install NeoForge for your Minecraft version.
+2. Put Reliable Remover, Reliable Recipes and the matching Reliable GUI jar in your `mods` folder (and on 26.x servers, optionally in the server's `mods` folder too).
 3. Launch the game and press **K** in a world.
 
 Your Reliable GUI settings are saved in `config/reliable_gui.properties`.
 
 ## Building from source
 
-This repository contains the mod's source code and resources (`src/main`) but no Gradle build files yet. To build it, use the NeoForge 1.21.1 MDK and copy `src/main` into it, then add Reliable Remover and Reliable Recipes as compile-time dependencies.
+This repository has no Gradle build files yet. To build, use the NeoForge MDK for your Minecraft version, copy the source into it, and add Reliable Remover and Reliable Recipes as compile-time dependencies.
+
+- **1.21.1:** the 1.21.1 source (`src/main`).
+- **26.x:** the 26.x source (`src/main` plus one `compat` folder). Use `compat/v2612` for 26.1.x and `compat/v262` for 26.2 and 26.3. See `BUILDING-26.md` for the details.
+
+The 26.x versions need Java 25 to run.
 
 ## License
 
