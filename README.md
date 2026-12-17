@@ -60,16 +60,25 @@ Commands marked Operator need permission level 2 on the server. In single-player
 | 1.21.1 | 0.19.5 or newer | any | 3.10.1 or newer | 3.9.1 or newer | `reliable_gui-1.0.0_1.21.1-fabric.jar` |
 | 26.1.2 | 0.19.5 or newer | any | 3.10.1 or newer | 3.9.1 or newer | `reliable_gui-1.0.0_26.1.2-fabric.jar` |
 
-[Mod Menu](https://modrinth.com/mod/modmenu) is optional on Fabric; it adds the Config button.
-
 ## Requirements
+
+### NeoForge
 
 | Mod | Where |
 |---|---|
-| NeoForge, or Fabric Loader + Fabric API | Client and server |
-| Reliable Remover | Client and server |
-| Reliable Recipes | Client and server |
 | Reliable GUI | Client (on 26.x, optionally the server too; see below) |
+| Reliable Recipes | Client and server |
+| Reliable Remover | Client and server |
+
+### Fabric
+
+| Mod | Where |
+|---|---|
+| Fabric API | Client and server |
+| Reliable GUI | Client (on 26.x, optionally the server too; see below) |
+| Reliable Recipes | Client and server |
+| Reliable Remover | Client and server |
+| Mod Menu | Client |
 
 Reliable GUI is a front end. It sends requests to Reliable Remover and Reliable Recipes, which do the actual work on the server. You can join servers that don't have Reliable GUI installed.
 
@@ -87,7 +96,7 @@ On 26.x, items can only be listed once you're in a world (Minecraft loads item d
 ## Installation
 
 1. Install NeoForge, or Fabric Loader and Fabric API, for your Minecraft version.
-2. Put Reliable Remover, Reliable Recipes and the matching Reliable GUI jar (NeoForge or Fabric) in your `mods` folder (and on 26.x servers, optionally in the server's `mods` folder too). On Fabric, add Mod Menu if you want the Config button.
+2. Put Reliable Remover, Reliable Recipes and the matching Reliable GUI jar (NeoForge or Fabric) in your `mods` folder (and on 26.x servers, optionally in the server's `mods` folder too).
 3. Launch the game and press **K** in a world.
 
 Your Reliable GUI settings are saved in `config/reliable_gui.properties`.
