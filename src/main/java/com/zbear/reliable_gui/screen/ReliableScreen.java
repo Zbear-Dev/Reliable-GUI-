@@ -90,6 +90,8 @@ public class ReliableScreen extends Screen {
      */
     private static List<ItemEntry> CACHED_ITEMS = null;
     private static String CACHED_ITEMS_LANG = null;
+    /** Items that couldn't be made into stacks in the last build (in 26.x item data only exists in a world). */
+    private static int itemBuildFailures = 0;
     /** Last finished rule-file scan, shown straight away when the window reopens. */
     private static Set<String> CACHED_RULE_HIDDEN = null;
 
@@ -220,7 +222,8 @@ public class ReliableScreen extends Screen {
         String langProbe = tr("item.minecraft.stone");
         if (CACHED_ITEMS == null || !langProbe.equals(CACHED_ITEMS_LANG)) {
             buildItems();
-            CACHED_ITEMS = allItems;
+            // only keep a complete list; one built where items couldn't be loaded is rebuilt next time
+            CACHED_ITEMS = itemBuildFailures == 0 ? allItems : null;
             CACHED_ITEMS_LANG = langProbe;
         } else {
             allItems = CACHED_ITEMS;
@@ -262,6 +265,7 @@ public class ReliableScreen extends Screen {
 
     private void buildItems() {
         allItems = new ArrayList<>();
+        itemBuildFailures = 0;
         for (Item item : BuiltInRegistries.ITEM) {
             Identifier key = BuiltInRegistries.ITEM.getKey(item);
             if (key == null) continue;
@@ -271,6 +275,7 @@ public class ReliableScreen extends Screen {
             try {
                 stack = item.getDefaultInstance();
             } catch (Throwable t) {
+                itemBuildFailures++; // item data isn't loaded yet (outside a world)
                 continue;
             }
             if (stack == null || stack.isEmpty()) continue;
@@ -380,6 +385,12 @@ public class ReliableScreen extends Screen {
         Boolean p = pendingItems.get(e.id);
         if (p != null) return p;
         return blacklist.contains(e.id);
+    }
+
+    /** Why the item grid is empty: no search match, or item data isn't available outside a world. */
+    private String emptyItemsText() {
+        if (allItems.isEmpty() && itemBuildFailures > 0) return "Items can only be listed in a world. Join a world, then open this again.";
+        return "No items match.";
     }
 
     private void refilterItems() {
@@ -1047,7 +1058,7 @@ public class ReliableScreen extends Screen {
         drawScrollbar(g, gx0 + gridW + 3, gy0, gy0 + rows * SLOT, itemScroll, maxScroll, rows, totalRows, v -> itemScroll = v);
 
         if (visibleItems.isEmpty()) {
-            Ui.drawCentered(g, Ui.italic("No items match."), width / 2, gy0 + 6, Ui.GREY);
+            Ui.drawCentered(g, Ui.italic(Ui.clip(emptyItemsText(), width - 20)), width / 2, gy0 + 6, Ui.GREY);
         }
 
         if (hovered != null) {
@@ -1540,8 +1551,12 @@ public class ReliableScreen extends Screen {
 
     private static ItemStack tabIcon(int i) {
         if (TAB_ICONS == null) {
-            TAB_ICONS = new ItemStack[]{new ItemStack(Items.CHEST), new ItemStack(Items.CRAFTING_TABLE),
-                    new ItemStack(Items.COMMAND_BLOCK)};
+            try {
+                TAB_ICONS = new ItemStack[]{new ItemStack(Items.CHEST), new ItemStack(Items.CRAFTING_TABLE),
+                        new ItemStack(Items.COMMAND_BLOCK)};
+            } catch (Throwable t) {
+                return ItemStack.EMPTY; // item data not loaded (outside a world); try again next time
+            }
         }
         return TAB_ICONS[i];
     }
@@ -1776,7 +1791,7 @@ public class ReliableScreen extends Screen {
         g.pose().popMatrix();
 
         classicScrollbar(g, px1 - 10, gy0, gy0 + rows * cell, itemScroll, maxScroll, rows, totalRows, v -> itemScroll = v);
-        if (visibleItems.isEmpty()) cText(g, "No items match.", gx0, gy0 + 4, TEXT_MID);
+        if (visibleItems.isEmpty()) cText(g, Ui.clip(emptyItemsText(), gx1 - gx0), gx0, gy0 + 4, TEXT_MID);
 
         if (sizeMenuOpen) {
             classicSizeMenu(g, Math.min(px1 - 4, menuX + 16), y + 19, mx, my);
