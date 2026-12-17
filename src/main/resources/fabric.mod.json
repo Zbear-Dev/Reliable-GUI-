@@ -1,0 +1,40 @@
+{
+  "schemaVersion": 1,
+  "id": "reliable_gui",
+  "version": "1.0.0+1.21.1",
+  "name": "Reliable GUI",
+  "description": "Unofficial in-game editor for Reliable Remover and Reliable Recipes. Press K (rebindable), run /reliablegui (see /reliablegui help), or use this mod's Config button in Mod Menu.",
+  "authors": [
+    "Zbear"
+  ],
+  "contributors": [
+    "Unofficial add-on for Reliable Remover and Reliable Recipes by Evan",
+    "Logo contains Minecraft textures, (c) Mojang AB"
+  ],
+  "contact": {
+    "issues": "https://github.com/Zbear-Dev/Reliable-GUI-/issues",
+    "sources": "https://github.com/Zbear-Dev/Reliable-GUI-"
+  },
+  "license": "MIT",
+  "icon": "reliable_gui.png",
+  "environment": "client",
+  "entrypoints": {
+    "client": [
+      "com.zbear.reliable_gui.ReliableGuiClient"
+    ],
+    "modmenu": [
+      "com.zbear.reliable_gui.ModMenuIntegration"
+    ]
+  },
+  "depends": {
+    "fabricloader": ">=0.19.5",
+    "fabric-api": "*",
+    "minecraft": ">=1.21.1 <1.21.2",
+    "java": ">=21",
+    "reliable_remover": ">=3.10.1",
+    "reliable_recipes": ">=3.9.1"
+  },
+  "suggests": {
+    "modmenu": "*"
+  }
+}
